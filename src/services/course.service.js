@@ -1,8 +1,32 @@
 // service to handle course-related operations
 
+const mongoose = require("mongoose");
 const Course = require("../models/Course");
 
-const getCourses = async (query) => {
+// escape user input before using it inside a RegExp
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Hide paid lesson content (video links, live links, assignment prompts,
+// quiz questions/answers) from users who are not enrolled.
+const toPublicCourse = (course) => {
+  const obj = typeof course.toObject === "function" ? course.toObject() : course;
+  return {
+    ...obj,
+    syllabus: (obj.syllabus || []).map((mod) => ({
+      _id: mod._id,
+      title: mod.title,
+      lessons: (mod.lessons || []).map((lesson) => ({
+        _id: lesson._id,
+        title: lesson.title,
+        hasQuiz: Array.isArray(lesson.quiz) && lesson.quiz.length > 0,
+        hasAssignment: !!lesson.assignmentPrompt,
+        hasLiveClass: !!lesson.liveClassLink,
+      })),
+    })),
+  };
+};
+
+const getCourses = async (query, { fullAccess = false } = {}) => {
   const {
     page = 1,
     limit = 8,
@@ -18,10 +42,11 @@ const getCourses = async (query) => {
 
   const filter = {};
 
-  if (search && typeof search === "string") {
+  if (search && typeof search === "string" && search.trim()) {
+    const safe = escapeRegex(search.trim());
     filter.$or = [
-      { title: { $regex: search, $options: "i" } },
-      { instructorName: { $regex: search, $options: "i" } },
+      { title: { $regex: safe, $options: "i" } },
+      { instructorName: { $regex: safe, $options: "i" } },
     ];
   }
 
@@ -51,17 +76,18 @@ const getCourses = async (query) => {
   ]);
 
   return {
-    courses,
+    courses: fullAccess ? courses : courses.map(toPublicCourse),
     total,
     page: pageNum,
     totalPages: Math.ceil(total / limitNum),
   };
 };
 
-const getCourseById = async (id) => {
+const getCourseById = async (id, { fullAccess = false } = {}) => {
+  if (!mongoose.isValidObjectId(id)) throw new Error("Course not found");
   const course = await Course.findById(id);
   if (!course) throw new Error("Course not found");
-  return course;
+  return fullAccess ? course : toPublicCourse(course);
 };
 
-module.exports = { getCourses, getCourseById };
+module.exports = { getCourses, getCourseById, toPublicCourse };

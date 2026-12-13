@@ -5,20 +5,31 @@ const Enrollment = require("../models/Enrollment");
 const AssignmentSubmission = require("../models/AssignmentSubmission");
 const User = require("../models/User");
 
+const mongoose = require("mongoose");
+const QuizSubmission = require("../models/QuizSubmission");
+
 const createCourse = async (payload) => {
   const course = await Course.create(payload);
   return course;
 };
 
 const updateCourse = async (id, payload) => {
-  const course = await Course.findByIdAndUpdate(id, payload, { new: true });
+  if (!mongoose.isValidObjectId(id)) throw new Error("Course not found");
+  const course = await Course.findByIdAndUpdate(id, payload, { new: true, runValidators: true });
   if (!course) throw new Error("Course not found");
   return course;
 };
 
 const deleteCourse = async (id) => {
+  if (!mongoose.isValidObjectId(id)) throw new Error("Course not found");
   const course = await Course.findByIdAndDelete(id);
   if (!course) throw new Error("Course not found");
+  // remove data that belongs to the deleted course so no orphan records remain
+  await Promise.all([
+    Enrollment.deleteMany({ course: id }),
+    AssignmentSubmission.deleteMany({ course: id }),
+    QuizSubmission.deleteMany({ course: id }),
+  ]);
   return { message: "Course deleted" };
 };
 
@@ -36,10 +47,11 @@ const getEnrollments = async (query) => {
     .sort({ createdAt: -1 });
 };
 
-// ✅ NEW: get all assignment submissions (Code-8 bug: queries by courseId instead of course)
+// get all assignment submissions (optional filters: courseId, status)
 const getAssignments = async (query = {}) => {
   const filter = {};
-  if (query.courseId) filter.courseId = query.courseId; // Mongoose schema has 'course', not 'courseId'
+  if (query.courseId) filter.course = query.courseId;
+  if (query.status) filter.status = query.status;
 
   const submissions = await AssignmentSubmission.find(filter)
     .populate("student", "name email")
